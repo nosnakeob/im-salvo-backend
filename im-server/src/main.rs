@@ -11,6 +11,7 @@ use im_common::config::CONFIG;
 #[cfg(feature = "legacy")]
 use im_common::utils::docker::DockerManager;
 use routers::chat::Room;
+mod lobby;
 mod storage;
 #[cfg(feature = "legacy")]
 use redis::Client;
@@ -29,6 +30,7 @@ pub mod test; // 测试模块
 /// TiDB runs independently of the legacy Docker Compose stack.
 pub async fn build_salvo() -> Result<Service> {
     let rb = storage::connect().await?;
+    lobby::initialize(&rb).await?;
     let room = if CONFIG.storage == "tidb" {
         Room::local()
     } else {
@@ -45,8 +47,7 @@ pub async fn build_salvo() -> Result<Service> {
     };
     Ok(Service::new(routers::root())
         .hoop(affix_state::inject(rb).inject(room))
-        .hoop(cors_hoop())
-        .hoop(Compression::default()))
+        .hoop(cors_hoop()))
 }
 
 async fn shutdown_signal(handle: ServerHandle) {

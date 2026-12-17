@@ -27,11 +27,12 @@ pub fn root() -> Router {
                 .push(
                     Router::with_path("chat")
                         .get(chat::connect)
-                        .post(chat::send), // 发送消息
+                        .post(chat::send)
+                        .push(Router::with_path("history").get(chat::history)), // 发送消息
                 ),
         );
 
-    let doc = OpenApi::new("test api", "0.0.1").merge_router(&router);
+    let doc = OpenApi::new("IM Chat", env!("CARGO_PKG_VERSION")).merge_router(&router);
 
     router
         .unshift(doc.into_router("/api-doc/openapi.json"))

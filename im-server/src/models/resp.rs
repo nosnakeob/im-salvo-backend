@@ -115,6 +115,11 @@ impl<Data> ApiSuccessResponse for Data {}
 #[async_trait]
 impl<Data: Serialize + Send> Scribe for ApiResponse<Data> {
     fn render(self, res: &mut Response) {
+        if let Self::Error { code, .. } = &self {
+            res.status_code(
+                StatusCode::from_u16(*code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            );
+        }
         res.render(Json(self));
     }
 }

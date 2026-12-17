@@ -1,16 +1,18 @@
+use crate::lobby;
 use crate::models::{msg::Message, resp::*};
 use anyhow::Result;
 #[cfg(feature = "legacy")]
 use deadpool_redis::Pool;
-#[cfg(feature = "legacy")]
 use futures_util::StreamExt;
 use futures_util::stream;
 use im_common::jwt::JwtClaims;
+use rbatis::RBatis;
 #[cfg(feature = "legacy")]
 use redis::{AsyncCommands, Client};
 use salvo::oapi::extract::JsonBody;
 use salvo::prelude::*;
 use salvo::sse::{SseEvent, SseKeepAlive};
+use serde_json::Value;
 use tokio::sync::broadcast::{self, error::RecvError};
 
 #[cfg(feature = "legacy")]
@@ -44,24 +46,68 @@ impl Room {
 }
 
 #[endpoint]
-pub async fn send(json: JsonBody<Message>, depot: &Depot) -> ApiResponse<()> {
-    let mut msg = json.into_inner();
-    msg.sender_id = Some(
-        depot
-            .jwt_auth_data::<JwtClaims>()
-            .unwrap()
-            .claims
-            .id
-            .clone(),
-    );
-    let room = depot.obtain::<Room>().unwrap();
-    let Ok(payload) = serde_json::to_string(&msg) else {
-        return ApiResponse::error(400, "消息格式错误");
+pub async fn history(req: &mut Request, depot: &Depot) -> ApiResponse<Vec<Value>> {
+    let cursor = |key| {
+        req.query::<String>(key)
+            .map(|v| v.parse::<i64>())
+            .transpose()
     };
-    match room.publish(payload).await {
-        Ok(()) => ().api_response(),
-        Err(_) => ApiResponse::error(503, "广播服务不可用"),
+    let (Ok(before), Ok(after)) = (cursor("before"), cursor("after")) else {
+        return ApiResponse::error(400, "游标无效");
+    };
+    if before.is_some() && after.is_some() || before.or(after).is_some_and(|v| v <= 0) {
+        return ApiResponse::error(400, "游标无效");
     }
+    match lobby::page(
+        depot.obtain::<RBatis>().unwrap(),
+        before.unwrap_or(i64::MAX),
+        after.unwrap_or(0),
+        50,
+    )
+    .await
+    {
+        Ok(rows) => rows.api_response(),
+        Err(e) => {
+            error!("history: {e}");
+            ApiResponse::error(503, "消息加载失败")
+        }
+    }
+}
+
+#[endpoint]
+pub async fn send(json: JsonBody<Message>, depot: &Depot) -> ApiResponse<Value> {
+    let msg = json.into_inner();
+    if !matches!(msg.r#type, crate::models::msg::MsgType::Text) {
+        return ApiResponse::error(400, "当前仅支持文字消息");
+    }
+    let text = msg
+        .content
+        .as_str()
+        .or_else(|| msg.content.get("text").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    if text.is_empty() || text.chars().count() > 2000 {
+        return ApiResponse::error(400, "消息长度须为 1 至 2000 字");
+    }
+    let sender = &depot.jwt_auth_data::<JwtClaims>().unwrap().claims.id.0;
+    let content = serde_json::json!({"text":text});
+    let stored = match lobby::append(depot.obtain::<RBatis>().unwrap(), sender, &content).await {
+        Ok(v) => v,
+        Err(e) => {
+            error!("save message: {e}");
+            return ApiResponse::error(503, "消息写入失败");
+        }
+    };
+    if depot
+        .obtain::<Room>()
+        .unwrap()
+        .publish(stored.to_string())
+        .await
+        .is_err()
+    {
+        warn!("message committed but live broadcast unavailable");
+    }
+    stored.api_response()
 }
 
 fn event(data: String) -> Result<SseEvent, salvo::Error> {
@@ -70,6 +116,11 @@ fn event(data: String) -> Result<SseEvent, salvo::Error> {
 
 #[endpoint]
 pub async fn connect(res: &mut Response, depot: &Depot) -> Result<()> {
+    let ready = stream::once(async { Ok::<_, salvo::Error>(SseEvent::default().comment("ready")) });
+    let until = (depot.jwt_auth_data::<JwtClaims>().unwrap().claims.exp
+        - time::OffsetDateTime::now_utc().unix_timestamp())
+    .max(0) as u64;
+    let expires = tokio::time::sleep(std::time::Duration::from_secs(until));
     match depot.obtain::<Room>().unwrap() {
         Room::Local(tx) => {
             let events = stream::unfold(tx.subscribe(), |mut rx| async move {
@@ -82,7 +133,7 @@ pub async fn connect(res: &mut Response, depot: &Depot) -> Result<()> {
                 };
                 Some((item, rx))
             });
-            SseKeepAlive::new(events).stream(res);
+            SseKeepAlive::new(ready.chain(events).take_until(expires)).stream(res);
         }
         #[cfg(feature = "legacy")]
         Room::Redis(_, client) => {
@@ -91,7 +142,7 @@ pub async fn connect(res: &mut Response, depot: &Depot) -> Result<()> {
             let events = ps
                 .into_on_message()
                 .filter_map(|msg| async move { msg.get_payload::<String>().ok().map(event) });
-            SseKeepAlive::new(events).stream(res);
+            SseKeepAlive::new(ready.chain(events).take_until(expires)).stream(res);
         }
     }
     Ok(())

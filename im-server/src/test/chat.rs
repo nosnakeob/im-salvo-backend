@@ -24,7 +24,7 @@ async fn test_send_chat_message() -> Result<()> {
 
     let msg = Message::default();
 
-    let res: ApiResponse<()> = TestClient::post(format!("http://{}/chat", CONFIG.listen_addr))
+    let res: ApiResponse<Value> = TestClient::post(format!("http://{}/chat", CONFIG.listen_addr))
         .add_header("Authorization", format!("Bearer {}", token), true)
         .json(&msg)
         .send(&service)
@@ -32,7 +32,35 @@ async fn test_send_chat_message() -> Result<()> {
         .take_json()
         .await?;
 
-    assert!(res.is_success());
+    let saved = res.into_result()?;
+    let mid = saved["id"].as_str().unwrap().parse::<i64>()?;
+    assert!(mid > 0);
+    assert_eq!(saved["sender_name"], "alice");
+    assert_eq!(saved["content"]["text"], "hahahi");
+    let history: ApiResponse<Vec<Value>> = TestClient::get(format!(
+        "http://{}/chat/history?before={}",
+        CONFIG.listen_addr,
+        mid + 1
+    ))
+    .add_header("Authorization", format!("Bearer {token}"), true)
+    .send(&service)
+    .await
+    .take_json()
+    .await?;
+    assert_eq!(history.into_result()?.last(), Some(&saved));
+    for bad in ["", "   ", &"字".repeat(2001)] {
+        let mut invalid = Message::default();
+        invalid.content = serde_json::json!({"text":bad});
+        let result = TestClient::post(format!("http://{}/chat", CONFIG.listen_addr))
+            .add_header("Authorization", format!("Bearer {token}"), true)
+            .json(&invalid)
+            .send(&service)
+            .await;
+        assert_eq!(
+            result.status_code,
+            Some(salvo::http::StatusCode::BAD_REQUEST)
+        );
+    }
 
     Ok(())
 }

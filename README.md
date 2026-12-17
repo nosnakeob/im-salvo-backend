@@ -6,7 +6,7 @@
 
 [构建、迁移、回迁与验收记录](TIDB.md)
 
-独立构建使用 TiDB 和进程内广播，兼容构建保留 PostgreSQL 与 Redis。已实现注册、登录、查询用户状态、全局聊天和 SSE 推送。文件及好友关系目前仅有数据模型和迁移支持。下方 Docker Compose 快速开始适用于原 PostgreSQL 开发环境。
+独立构建使用 TiDB 和进程内广播，兼容构建保留 PostgreSQL 与 Redis。已实现注册、登录、查询用户状态、公共聊天、消息持久化、游标分页和 SSE 推送。文件及好友关系目前仅有数据模型和迁移支持。下方 Docker Compose 快速开始适用于原 PostgreSQL 开发环境。
 
 ## 功能特性
 
@@ -14,7 +14,7 @@
 - 🔐 **用户认证系统**: JWT token 认证 + bcrypt 密码加密
 - 📝 **API 文档**: 自动生成 OpenAPI/Swagger 文档
 - 💾 **数据持久化**: PostgreSQL + Rbatis 4.6 ORM
-- 📦 **缓存支持**: Redis + deadpool-redis 连接池
+- 兼容构建支持 Redis 发布订阅，独立构建采用进程内广播
 - 🔌 **实时通信**: Server-Sent Events (SSE) 支持
 - 🌐 **跨域支持**: 内置 CORS 中间件
 - 🔄 **优雅停机**: 支持 Ctrl+C 信号优雅停止
@@ -28,7 +28,7 @@
 | **Web 框架**   | Salvo          | 0.82                  | 现代化 Rust Web 框架 |
 | **数据库**     | PostgreSQL     | 12+                   | 关系型数据库         |
 |                | Rbatis         | 4.6                   | Rust ORM 框架        |
-| **缓存**       | Redis          | 6+                    | 内存数据库           |
+| **发布订阅**   | Redis          | 6+                    | 内存数据库           |
 |                | deadpool-redis | 0.22                  | Redis 连接池         |
 | **异步运行时** | Tokio          | 1.47                  | 异步运行时           |
 | **序列化**     | Serde          | 1.0                   | 序列化/反序列化      |
@@ -167,12 +167,13 @@ cargo tree
 ### 实时通信
 
 - Server-Sent Events (SSE) 支持
-- 消息推送和订阅
+- POST /chat 文本消息持久化，GET /chat 推送与订阅
+- GET /chat/history 按 before 或 after 游标查询，每页最多 50 条，消息 ID 使用十进制字符串
 - 连接状态管理
 
 ### 数据管理
 
-- TiDB 或 PostgreSQL 用户数据持久化
+- TiDB 或 PostgreSQL 用户与消息数据持久化
 - Redis 发布订阅（兼容版）
 - 连接池管理
 
