@@ -7,8 +7,6 @@ use anyhow::Result;
 use im_common::config::CONFIG;
 use rand::Rng;
 use rand::distr::Alphanumeric;
-use rbatis::RBatis;
-use rbdc_pg::PgDriver;
 use salvo::http::StatusCode;
 use salvo::test::{ResponseExt, TestClient};
 use serde_json::Value;
@@ -88,9 +86,8 @@ async fn test_register_new_user() -> Result<()> {
     assert!(login_res.is_success());
 
     // 清理测试数据：删除测试用户
-    let rb = RBatis::new();
-    rb.link(PgDriver {}, &CONFIG.db.url).await?;
-    User::delete_by_name(&rb, &user_name).await?;
+    let rb = crate::storage::connect().await?;
+    User::delete_by_map(&rb, rbs::value!{"username": user_name}).await?;
 
     Ok(())
 }
@@ -129,6 +126,7 @@ async fn test_login_success() -> Result<()> {
     let user = res.unwrap();
 
     assert_eq!(User::default().username, user.username);
+    assert!(user.password.is_empty());
 
     Ok(())
 }

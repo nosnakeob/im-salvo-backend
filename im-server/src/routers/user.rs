@@ -9,9 +9,12 @@ pub async fn status(depot: &mut Depot) -> ApiResponse<User> {
     let rb = depot.obtain::<RBatis>().unwrap();
     let claims = &depot.jwt_auth_data::<JwtClaims>().unwrap().claims;
 
-    User::select_by_id(rb, &claims.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .api_response()
+    match User::select_by_id(rb, &claims.id).await {
+        Ok(Some(mut user)) => {
+            user.password.clear();
+            user.api_response()
+        }
+        Ok(None) => ApiResponse::error(404, "用户不存在"),
+        Err(_) => ApiResponse::error(503, "用户查询失败"),
+    }
 }

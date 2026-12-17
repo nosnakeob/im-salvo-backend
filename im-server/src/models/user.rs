@@ -1,12 +1,9 @@
 use im_codegen::base_entity;
 use rbatis::rbdc::Uuid;
-use redis_macros::{FromRedisValue, ToRedisArgs};
 use salvo::oapi::ToSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(
-    Debug, Serialize, Deserialize, Clone, ToSchema, ToRedisArgs, FromRedisValue, PartialEq,
-)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum UserStatus {
     Online,
@@ -14,18 +11,27 @@ pub enum UserStatus {
 }
 
 #[base_entity]
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema, ToRedisArgs, FromRedisValue)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct User {
     pub id: Option<Uuid>,
     pub username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password: String,
     pub status: Option<UserStatus>,
 }
 crud!(User {}, "users");
-impl_select!(User{select_by_id(id:&Uuid) -> Option => "`where id = #{id} limit 1`"}, "users");
-impl_select!(User{select_by_name(name:&str) -> Option => "`where username = #{name} limit 1`"}, "users");
-impl_update!(User{update_by_id(id:&Uuid) => "`where id = #{id}`"}, "users");
-impl_delete!(User{delete_by_name(name:&str) => "`where username = #{name}`"}, "users");
+impl User {
+    pub async fn select_by_id(rb: &rbatis::RBatis, id: &Uuid) -> anyhow::Result<Option<Self>> {
+        Ok(Self::select_by_map(rb, rbs::value! {"id": id.clone()})
+            .await?
+            .pop())
+    }
+    pub async fn select_by_name(rb: &rbatis::RBatis, name: &str) -> anyhow::Result<Option<Self>> {
+        Ok(Self::select_by_map(rb, rbs::value! {"username": name})
+            .await?
+            .pop())
+    }
+}
 
 impl Default for User {
     fn default() -> Self {

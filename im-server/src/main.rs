@@ -8,9 +8,11 @@ extern crate tracing;
 use crate::hoops::cors_hoop;
 use anyhow::Result;
 use im_common::config::CONFIG;
+#[cfg(feature = "legacy")]
 use im_common::utils::docker::DockerManager;
-use rbatis::RBatis;
-use rbdc_pg::PgDriver;
+use routers::chat::Room;
+mod storage;
+#[cfg(feature = "legacy")]
 use redis::Client;
 use salvo::prelude::*;
 use salvo::server::ServerHandle;
@@ -24,32 +26,27 @@ pub mod routers; // 路由处理器
 #[cfg(test)]
 pub mod test; // 测试模块
 
-/// 构建 Salvo 应用程序
-///
-/// 初始化数据库连接、Redis 连接池和客户端，配置中间件
-///
-/// # 返回值
-/// 返回配置好的 Salvo 服务实例
+/// TiDB runs independently of the legacy Docker Compose stack.
 pub async fn build_salvo() -> Result<Service> {
-    // 创建 Redis 连接池用于缓存
-    let redis_pool = deadpool_redis::Config::from_url("redis://localhost/").create_pool(None)?;
-
-    // 创建 Redis 客户端用于发布订阅
-    let redis_client = Client::open("redis://localhost/")?;
-
-    // 初始化数据库连接
-    let rb = RBatis::new();
-    rb.link(PgDriver {}, &CONFIG.db.url).await?;
-
-    // 构建服务，注入依赖并配置中间件
+    let rb = storage::connect().await?;
+    let room = if CONFIG.storage == "tidb" {
+        Room::local()
+    } else {
+        #[cfg(not(feature = "legacy"))]
+        anyhow::bail!("this binary requires APP_STORAGE=tidb");
+        #[cfg(feature = "legacy")]
+        {
+            let url = CONFIG.redis.url.as_str();
+            Room::Redis(
+                deadpool_redis::Config::from_url(url).create_pool(None)?,
+                Client::open(url)?,
+            )
+        }
+    };
     Ok(Service::new(routers::root())
-        .hoop(
-            affix_state::inject(rb)
-                .inject(redis_pool)
-                .inject(redis_client),
-        )
-        .hoop(cors_hoop()) // 跨域支持
-        .hoop(Compression::default())) // 响应压缩
+        .hoop(affix_state::inject(rb).inject(room))
+        .hoop(cors_hoop())
+        .hoop(Compression::default()))
 }
 
 async fn shutdown_signal(handle: ServerHandle) {
@@ -66,14 +63,20 @@ async fn shutdown_signal(handle: ServerHandle) {
 async fn main() -> Result<()> {
     // 初始化日志系统，设置调试级别
     tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
+        .with_max_level(tracing::Level::INFO)
         .init();
 
     info!("正在启动 IM Salvo 后端服务...");
 
-    // 创建 Docker 管理器，自动启动 Docker 和 docker-compose 服务
-    // 当程序退出时会自动停止服务
-    let _docker_manager = DockerManager::new().await?;
+    #[cfg(not(feature = "legacy"))]
+    anyhow::ensure!(CONFIG.storage == "tidb", "set APP_STORAGE=tidb");
+    // Only the PostgreSQL profile owns the legacy Compose lifecycle.
+    #[cfg(feature = "legacy")]
+    let _docker_manager = if CONFIG.storage == "postgres" {
+        Some(DockerManager::new().await?)
+    } else {
+        None
+    };
 
     // 构建 Salvo 服务
     let service = build_salvo().await?;
@@ -94,8 +97,6 @@ async fn main() -> Result<()> {
     server.serve(service).await;
 
     info!("服务器已停止");
-
-    // _docker_manager 在这里离开作用域，自动执行 Drop，停止 docker-compose 服务
 
     Ok(())
 }

@@ -1,11 +1,10 @@
 use im_codegen::base_entity;
 use rbatis::rbdc::Uuid;
-use redis_macros::{FromRedisValue, ToRedisArgs};
 use salvo::oapi::ToSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema, ToRedisArgs, FromRedisValue)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MsgType {
     Text,
@@ -15,7 +14,7 @@ pub enum MsgType {
 }
 
 #[base_entity]
-#[derive(Debug, Serialize, Deserialize, Clone, ToSchema, ToRedisArgs, FromRedisValue)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct Message {
     pub id: Option<Uuid>,
     pub conversation_id: Uuid,

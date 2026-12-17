@@ -3,7 +3,7 @@ use crate::models::resp::*;
 use salvo::prelude::*;
 
 mod auth;
-mod chat;
+pub(crate) mod chat;
 mod user;
 
 #[endpoint]

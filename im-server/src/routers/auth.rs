@@ -27,20 +27,26 @@ pub async fn register(json: JsonBody<User>, depot: &mut Depot) -> ApiResponse<()
 
     let mut register_user = json.into_inner();
 
-    // 检查用户名是否已存在
-    if User::select_by_name(rb, &register_user.username)
-        .await
-        .unwrap()
-        .is_some()
-    {
+    if register_user.password.is_empty() || register_user.username.trim().is_empty() {
+        return ApiResponse::error(400, "用户名和密码不能为空");
+    }
+    let Ok(existing) = User::select_by_name(rb, &register_user.username).await else {
+        return ApiResponse::error(503, "数据库不可用");
+    };
+    if existing.is_some() {
         bail!("用户名已存在");
     }
-
-    // 对密码进行哈希加密
-    register_user.password = hash(register_user.password, DEFAULT_COST).unwrap();
-
-    // 将用户信息插入数据库
-    User::insert(rb, &register_user).await.unwrap();
+    let Ok(password) = hash(register_user.password, DEFAULT_COST) else {
+        return ApiResponse::error(500, "注册失败");
+    };
+    register_user.password = password;
+    register_user.id = Some(rbatis::rbdc::Uuid::new());
+    register_user.status = None;
+    register_user.created_at = None;
+    register_user.updated_at = None;
+    if User::insert(rb, &register_user).await.is_err() {
+        return ApiResponse::error(500, "注册写入失败");
+    }
 
     ().api_response()
 }
@@ -66,13 +72,13 @@ pub async fn login(json: JsonBody<User>, depot: &Depot) -> ApiResponse<Value> {
         Ok(None) => {
             bail!("用户不存在");
         }
-        Err(e) => {
-            bail!(e.to_string());
+        Err(_) => {
+            bail!("用户查询失败");
         }
     };
 
     // 验证密码是否正确
-    if !verify(login_user.password, &user.password).unwrap() {
+    if !verify(login_user.password, &user.password).unwrap_or(false) {
         bail!("密码错误");
     }
 
@@ -86,15 +92,6 @@ pub async fn login(json: JsonBody<User>, depot: &Depot) -> ApiResponse<Value> {
         &EncodingKey::from_secret(CONFIG.jwt.secret.as_bytes()),
     )
     .unwrap();
-
-    // TODO: 将 token 存储到 Redis 中用于会话管理
-    // let _: () = pool
-    //     .get()
-    //     .await
-    //     .unwrap()
-    //     .set_ex(&token, user, 3600)
-    //     .await
-    //     .unwrap();
 
     // 返回包含 token 的响应
     json!({ "token": token }).api_response()

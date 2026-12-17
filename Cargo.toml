@@ -3,6 +3,10 @@ name = "im-salvo-backend"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["legacy"]
+legacy = ["dep:rbdc-pg", "dep:redis", "dep:deadpool-redis"]
+
 [workspace]
 members = ["im-codegen", "im-common"]
 resolver = "2"
@@ -13,7 +17,7 @@ im-codegen = { path = "im-codegen" }
 im-common = { path = "im-common" }
 
 # 异步运行时
-tokio = { version = "1.47", features = ["macros", "rt-multi-thread", "signal"] }
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread", "signal", "sync"] }
 
 # Web 框架
 salvo = { version = "0.82", features = [
@@ -31,9 +35,9 @@ salvo = { version = "0.82", features = [
 # 数据库和缓存
 redis = { version = "0.32", features = ["tokio-comp"] }
 deadpool-redis = { version = "0.22", features = ["serde", "rt_tokio_1"] }
-redis-macros = "0.5"
 rbs = "4.6"
 rbatis = "4.6"
+rbdc-mysql = { version = "4.6", default-features = false, features = ["tls-native-tls"] }
 rbdc-pg = { version = "4.6", default-features = false, features = ["tls-native-tls"] }
 
 # 序列化
@@ -56,7 +60,6 @@ time = "0.3"
 futures-util = "0.3"
 bcrypt = "0.17"
 rand = "0.9"
-derive-new = "0.7"
 
 # 配置管理
 figment = { version = "0.10", features = ["env", "toml"] }
@@ -77,12 +80,12 @@ tokio = { workspace = true }
 salvo = { workspace = true }
 
 # 数据库和缓存
-redis = { workspace = true }
-deadpool-redis = { workspace = true }
-redis-macros = { workspace = true }
+redis = { workspace = true, optional = true }
+deadpool-redis = { workspace = true, optional = true }
 rbs = { workspace = true }
 rbatis = { workspace = true }
-rbdc-pg = { workspace = true }
+rbdc-mysql = { workspace = true }
+rbdc-pg = { workspace = true, optional = true }
 
 # 序列化
 serde = { workspace = true }
@@ -90,7 +93,6 @@ serde_json = { workspace = true }
 
 # 错误处理和工具
 anyhow = { workspace = true }
-derive-new = { workspace = true }
 futures-util = { workspace = true }
 
 # 日志

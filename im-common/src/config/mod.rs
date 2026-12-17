@@ -24,14 +24,22 @@ pub fn init() -> ServerConfig {
             std::process::exit(1);
         }
     };
-    if config.db.url.is_empty() {
+    if config.storage != "tidb" && config.db.url.is_empty() {
         config.db.url = std::env::var("DATABASE_URL").unwrap_or_default();
     }
-    if config.db.url.is_empty() {
+    if config.storage != "tidb" && config.db.url.is_empty() {
         eprintln!("DATABASE_URL is not set");
         std::process::exit(1);
     }
 
+    if config.storage == "tidb" {
+        config.db.url = std::env::var("APP_DB_URL").expect("set APP_DB_URL for TiDB");
+        config.jwt.secret = std::env::var("APP_JWT_SECRET").expect("set APP_JWT_SECRET for TiDB");
+        assert!(
+            config.jwt.secret.len() >= 32,
+            "APP_JWT_SECRET must contain at least 32 bytes"
+        );
+    }
     config
 }
 
@@ -39,6 +47,7 @@ pub fn init() -> ServerConfig {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct ServerConfig {
+    pub storage: String,
     /// 监听地址
     pub listen_addr: String,
 
@@ -58,6 +67,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            storage: "postgres".into(),
             listen_addr: "127.0.0.1:8008".into(),
             db: DbConfig::default(),
             redis: RedisConfig::default(),
