@@ -1,5 +1,7 @@
 # IM Salvo Backend
 
+[本地助手和公共 @AI 的安装、配置与联调](ASSISTANT.md)
+
 基于 Rust 和 Salvo 框架构建的现代化即时通讯后端服务。
 
 ## TiDB 自主部署版

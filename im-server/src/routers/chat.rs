@@ -30,7 +30,7 @@ impl Room {
         Self::Local(broadcast::channel(256).0)
     }
 
-    async fn publish(&self, data: String) -> Result<()> {
+    pub(crate) async fn publish(&self, data: String) -> Result<()> {
         match self {
             Self::Local(tx) => {
                 // No subscribers is a valid state, just like Redis PUBLISH.

@@ -2,6 +2,7 @@ use crate::hoops::auth_hoop;
 use crate::models::resp::*;
 use salvo::prelude::*;
 
+mod assistant;
 mod auth;
 pub(crate) mod chat;
 mod user;
@@ -23,6 +24,11 @@ pub fn root() -> Router {
         .push(
             Router::new()
                 .hoop(auth_hoop())
+                .push(
+                    Router::with_path("assistant")
+                        .get(assistant::history)
+                        .post(assistant::ask),
+                )
                 .push(Router::with_path("user").push(Router::with_path("status").get(user::status)))
                 .push(
                     Router::with_path("chat")
