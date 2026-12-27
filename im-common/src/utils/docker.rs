@@ -65,17 +65,34 @@ impl DockerManager {
             .unwrap_or(false)
     }
 
-    /// 检查 docker-compose 服务是否运行
-    fn is_compose_running() -> bool {
-        let output = Command::new("docker-compose").arg("ps").output();
-
-        if let Ok(output) = output {
-            let output_str = String::from_utf8_lossy(&output.stdout);
-            // 检查 postgres 和 redis 是否都在运行
-            output_str.contains("postgres") && output_str.contains("redis")
+    /// 优先使用 Docker CLI 的 Compose 插件，兼容独立安装的旧版。
+    fn compose() -> Command {
+        static HAS_PLUGIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *HAS_PLUGIN.get_or_init(|| {
+            Command::new("docker")
+                .args(["compose", "version"])
+                .output()
+                .is_ok_and(|output| output.status.success())
+        }) {
+            let mut command = Command::new("docker");
+            command.arg("compose");
+            command
         } else {
-            false
+            Command::new("docker-compose")
         }
+    }
+
+    fn is_compose_running() -> bool {
+        Self::compose()
+            .args(["ps", "--services", "--filter", "status=running"])
+            .output()
+            .is_ok_and(|output| {
+                let services = String::from_utf8_lossy(&output.stdout);
+                output.status.success()
+                    && ["db", "cache"]
+                        .iter()
+                        .all(|name| services.lines().any(|s| s == *name))
+            })
     }
 
     /// 启动 Docker Desktop
@@ -106,7 +123,7 @@ impl DockerManager {
 
     /// 启动 docker-compose 服务
     async fn start_compose(&self) -> Result<()> {
-        let output = Command::new("docker-compose")
+        let output = Self::compose()
             .arg("up")
             .arg("-d")
             .output()
@@ -130,7 +147,7 @@ impl DockerManager {
     fn stop_compose(&self) -> Result<()> {
         info!("正在停止 docker-compose 服务...");
 
-        let output = Command::new("docker-compose")
+        let output = Self::compose()
             .arg("stop")
             .output()
             .map_err(|e| anyhow::anyhow!("无法执行 docker-compose stop: {}", e))?;
@@ -157,10 +174,10 @@ impl DockerManager {
 impl Drop for DockerManager {
     fn drop(&mut self) {
         // 只停止由本实例启动的服务
-        if self.started_compose {
-            if let Err(e) = self.stop_compose() {
-                error!("停止 docker-compose 服务失败: {}", e);
-            }
+        if self.started_compose
+            && let Err(e) = self.stop_compose()
+        {
+            error!("停止 docker-compose 服务失败: {}", e);
         }
     }
 }

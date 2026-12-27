@@ -17,25 +17,8 @@ jobs:
     name: Rust and database tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: im_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d im_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      COMPOSE_FILE: ${{ github.workspace }}/.github/compose.ci.yml
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -61,6 +44,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-
+      - name: Start PostgreSQL and Redis
+        run: docker compose up --detach --wait --wait-timeout 90
       - name: Initialize isolated PostgreSQL
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f script/init_db.sql
       - run: cargo build --locked --workspace
@@ -68,3 +53,6 @@ jobs:
       - name: Build the standalone TiDB binary
         run: cargo build --locked --no-default-features --bin ims
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Remove test services
+        if: always()
+        run: docker compose down --volumes
