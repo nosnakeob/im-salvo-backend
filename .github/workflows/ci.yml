@@ -1,47 +1,70 @@
-name: Salvo CI with Docker
+name: CI
 
 on:
   push:
-    branches: [ "master" ]
   pull_request:
-    branches: [ "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: 测试接口
+  backend:
+    name: Rust and database tests
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: im_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d im_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      APP_STORAGE: postgres
+      APP_CONFIG: /tmp/im-ci.toml
+      DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/im_test
     steps:
-      - name: checkout代码
-        uses: actions/checkout@v4
-
-      # --wait 标志会使用 docker-compose.yml 中的 healthcheck
-      # 它会等待所有服务都健康后，再继续下一步
-      - name: 启动依赖服务
-        uses: hoverkraft-tech/compose-action@v2.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          up-flags: '--wait'
-
-      - name: 设置 Rust 环境
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: 缓存依赖
-        uses: actions/cache@v4
+          persist-credentials: false
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - run: cargo fmt --all -- --check
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo.git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
-
-      # 关键：在这里设置 DATABASE_URL 环境变量，让测试代码能连接到数据库
-      - name: 运行测试
-        run: cargo test
-#        env:
-#          # 这个 URL 必须与 docker-compose.yml 中的配置相匹配
-#          # 主机是 localhost，因为我们已经将端口映射到了 Runner
-#          DATABASE_URL: "postgres://user:password@localhost:5432/mydatabase_test"
-#          # 如果你的应用需要，可以设置其他环境变量
-#          RUST_LOG: "info"
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}-
+      - name: Initialize isolated PostgreSQL
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f script/init_db.sql
+      - run: cargo build --locked --workspace
+      - run: cargo test --locked --workspace
+      - name: Build the standalone TiDB binary
+        run: cargo build --locked --no-default-features --bin ims
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings

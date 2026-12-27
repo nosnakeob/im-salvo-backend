@@ -4,8 +4,8 @@ extern crate quote;
 extern crate syn;
 
 // use crate::connection::_rb_conn;
-use proc_macro::{TokenStream};
-use syn::{parse_quote, Expr, Fields, ItemStruct};
+use proc_macro::TokenStream;
+use syn::{Expr, Fields, ItemStruct, parse_quote};
 
 // mod connection;
 // mod utils;

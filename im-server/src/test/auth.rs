@@ -87,7 +87,7 @@ async fn test_register_new_user() -> Result<()> {
 
     // 清理测试数据：删除测试用户
     let rb = crate::storage::connect().await?;
-    User::delete_by_map(&rb, rbs::value!{"username": user_name}).await?;
+    User::delete_by_map(&rb, rbs::value! {"username": user_name}).await?;
 
     Ok(())
 }
