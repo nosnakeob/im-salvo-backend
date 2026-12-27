@@ -49,8 +49,10 @@ async fn test_send_chat_message() -> Result<()> {
     .await?;
     assert_eq!(history.into_result()?.last(), Some(&saved));
     for bad in ["", "   ", &"字".repeat(2001)] {
-        let mut invalid = Message::default();
-        invalid.content = serde_json::json!({"text":bad});
+        let invalid = Message {
+            content: serde_json::json!({"text": bad}),
+            ..Message::default()
+        };
         let result = TestClient::post(format!("http://{}/chat", CONFIG.listen_addr))
             .add_header("Authorization", format!("Bearer {token}"), true)
             .json(&invalid)
