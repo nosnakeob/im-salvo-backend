@@ -1,0 +1,111 @@
+diff --git a/examples/im_prepare.rs b/examples/im_prepare.rs
+new file mode 100644
+index 0000000..704e7e8
+--- /dev/null
++++ b/examples/im_prepare.rs
+@@ -0,0 +1,92 @@
++//! Offline adapter: build an inference request without exposing a network endpoint.
++use anyhow::{Context, Result, ensure};
++use serde::Deserialize;
++use std::{env, ffi::OsStr, io};
++use strata_lab::{
++    Catalog, engine,
++    utils::chat::{ChatContext, Role},
++};
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Turn {
++    assistant: bool,
++    text: String,
++}
++
++#[tokio::main(flavor = "current_thread")]
++async fn main() -> Result<()> {
++    ensure!(
++        env::var("HF_HUB_OFFLINE").as_deref() == Ok("1"),
++        "offline mode required"
++    );
++    let turns: Vec<Turn> = serde_json::from_reader(io::stdin().lock())?;
++    ensure!(
++        (1..=13).contains(&turns.len()) && !turns.last().unwrap().assistant,
++        "invalid turns"
++    );
++    let id = env::var("IM_MODEL").unwrap_or_else(|_| "qwen3_5.2b_q4".into());
++    let catalog = Catalog::load()?;
++    let entry = catalog.get(&id)?;
++    let model = catalog.resolve(OsStr::new(&id)).await?;
++    let mut ctx = ChatContext::from_repo(
++        entry
++            .tokenizer_repo
++            .as_deref()
++            .context("missing tokenizer")?,
++    )
++    .await?;
++    ctx.enable_thinking = false;
++    ctx.push_system("你是简信的本地助手。请用简体中文简明回答。只输出最终答案，不输出思考过程。");
++    for turn in turns {
++        ensure!(turn.text.chars().count() <= 2000, "oversize turn");
++        let clean = turn.text.replace("<|", "＜|").replace("|>", "|＞");
++        ctx.push_message(
++            if turn.assistant {
++                Role::Assistant
++            } else {
++                Role::User
++            },
++            &clean,
++        );
++    }
++    let mut cmd = engine(
++        "generate",
++        &model,
++        &[
++            "--prompt".into(),
++            "-".into(),
++            "-n".into(),
++            "384".into(),
++            "--ctx".into(),
++            "4096".into(),
++            "--chunk".into(),
++            "256".into(),
++        ],
++    )?;
++    match env::var("IM_DEVICE").as_deref() {
++        Ok("cpu") => {
++            cmd = std::process::Command::new(strata_lab::executable());
++            cmd.arg("generate").arg("--model").arg(&model).args([
++                "--fast-cpu",
++                "--prompt",
++                "-",
++                "-n",
++                "160",
++                "--ctx",
++                "4096",
++            ]);
++        }
++        Ok("cuda") | Err(_) => {}
++        _ => anyhow::bail!("invalid IM_DEVICE"),
++    }
++    let args: Vec<_> = cmd
++        .get_args()
++        .map(|s| s.to_str().context("non-UTF8 engine argument"))
++        .collect::<Result<_>>()?;
++    println!(
++        "{}",
++        serde_json::json!({"prompt":ctx.render()?,"args":args})
++    );
++    Ok(())
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index c2a0f37..be8cb40 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -21,7 +21,7 @@ use std::{
+ pub struct Model {
+     pub model_repo: String,
+     pub model_file: String,
+-    tokenizer_repo: Option<String>,
++    pub tokenizer_repo: Option<String>,
+     #[serde(default)]
+     pub default: bool,
+ }

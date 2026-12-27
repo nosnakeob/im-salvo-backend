@@ -8,9 +8,16 @@
 
 ## Windows 本地准备
 
-源码包解压后在根目录执行以下 PowerShell 命令。需要 Rust stable、Node.js 24、PowerShell 7.4 及可用的 TiDB。首次安装软件依赖和预取模型需要网络或已有缓存。权重、二进制文件、真实配置和构建缓存均不随包发布。脚本会从官方发布页获取固定版本引擎并核验 SHA-256，已有同版本程序时可以直接设置 STRATA_BIN 为其绝对路径。CUDA 版需要 NVIDIA 驱动与 NVRTC。
+在存放各仓库的同一父目录执行以下 PowerShell 命令。需要 Rust stable、Node.js 24、PowerShell 7.4 及可用的 TiDB。首次安装软件依赖和预取模型需要网络或已有缓存。权重、二进制文件、真实配置和构建缓存均不随包发布。脚本会从官方发布页获取固定版本引擎并核验 SHA-256，已有同版本程序时可以直接设置 STRATA_BIN 为其绝对路径。CUDA 版需要 NVIDIA 驱动与 NVRTC。
 
-    Set-Location rust-llm-lab
+普通聊天室不需要模型。启用助手时，使用下面的独立副本构建适配器。补丁只添加 im_prepare 示例并公开模型的 tokenizer_repo 字段。若已有包含该示例的配套源码，可跳过克隆和应用补丁，直接进入该仓库执行 setup-strata.ps1。
+
+    $patch = (Resolve-Path ./im-salvo-backend/script/im-prepare.patch).Path
+    git clone https://github.com/nosnakeob/rust-llm-lab.git rust-llm-lab-im
+    Set-Location rust-llm-lab-im
+    git switch --detach 56eadc471e4e63b14e3fd5259c473253c8151b39
+    git apply --check $patch
+    git apply $patch
     ./scripts/setup-strata.ps1
     cargo build --example im_prepare
     $env:IM_PREPARE = (Resolve-Path ./target/debug/examples/im_prepare.exe).Path
@@ -26,15 +33,15 @@
     $env:HF_HUB_OFFLINE = "1"
     '[{"assistant":false,"text":"你好"}]' | & $env:IM_PREPARE
 
-在同一个终端配置数据库及服务。先按 backend/TIDB.md 准备 TiDB 专用空库并建表或迁移。已使用上版结构的库不必重复初始化。APP_DB_URL 由本机环境注入，APP_JWT_SECRET 使用独立随机值，以下示例仅用于本地开发。
+在同一个终端配置数据库及服务。先按 im-salvo-backend/TIDB.md 准备 TiDB 专用空库并建表或迁移。已使用上版结构的库不必重复初始化。APP_DB_URL 由本机环境注入，APP_JWT_SECRET 使用独立随机值，以下示例仅用于本地开发。
 
-    Set-Location backend
+    Set-Location im-salvo-backend
     $env:APP_DB_URL = $env:IM_TEST_DSN
     $env:APP_STORAGE = "tidb"
     $env:APP_JWT_SECRET = [Guid]::NewGuid().ToString("N")
     cargo run --locked --no-default-features
 
-另开终端进入 frontend，按其 README.md 构建、设置 ORIGIN 并运行 npm start。默认 Rust 监听 127.0.0.1:8008，浏览器访问 http://127.0.0.1:3000/ 。有反向代理时为 /api/ask 和 /api/stream 禁用缓冲，允许长连接。若需要完全离线构建，必须预先缓存所有依赖和工具链。llm 仓库按自身约定不提交 Cargo.lock。
+另开终端进入 im-svelte-frontend，按其 README.md 构建、设置 ORIGIN 并运行 npm start。默认 Rust 监听 127.0.0.1:8008，浏览器访问 http://127.0.0.1:3000/ 。有反向代理时为 /api/ask 和 /api/stream 禁用缓冲，允许长连接。若需要完全离线构建，必须预先缓存所有依赖和工具链。llm 仓库按自身约定不提交 Cargo.lock。
 
 ## 会话与数据
 
